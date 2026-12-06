@@ -140,6 +140,24 @@ class SurplifeRuntime:
         return self.state.led_count if self.state else 35
 
     @property
+    def has_commanded_colour(self) -> bool:
+        """Whether a colour or white level has been commanded since startup.
+
+        This is what distinguishes "turn the strip back on" from "turn it on
+        and paint something". On a cold start nothing has been commanded: the
+        firmware never echoes colour, so ``rgbw_mix`` falls back to the neutral
+        white placeholder purely so the frontend keeps its colour controls.
+        Treating that placeholder as a real colour is what made a bare
+        ``light.turn_on`` repaint the strip white instead of letting the
+        controller resume its own last status, the way the app does.
+
+        The device's reported effect id is deliberately not part of this: it
+        is sticky and, on a factory-fresh strip, reports "Static Gradient"
+        without anything of the sort playing.
+        """
+        return self.rgbw is not None or self.rgb is not None or self.white_level != 0
+
+    @property
     def color_mode(self) -> str:
         """``white`` when only the white channel is lit, otherwise ``rgbw``.
 

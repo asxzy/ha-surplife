@@ -135,6 +135,21 @@ no white slider — so a cold start reports neutral white and the first command
 replaces it. White-only mode is the one case that legitimately reports no
 colour, because the W channel is then the light source.
 
+### Turning on resumes the device's own last status
+
+That neutral value is a **display placeholder, not a command**. A bare
+`light.turn_on` (the timer case) therefore sends only the power command and lets
+the controller bring back whatever it was last showing, exactly as the app's
+switch does. The coordinator tracks whether a colour was ever commanded with
+`SurplifeRuntime.has_commanded_colour`; the light uses it to decide whether an
+explicit brightness can be applied, since there is nothing to dim before a
+colour exists. Re-issuing the remembered value instead is what made every timer
+turn-on repaint the strip white.
+
+Explicit `rgb_color`, `rgbw_color`, `white` or `effect` arguments still paint
+before powering on, because those describe what the caller wants now rather than
+what the strip happens to remember.
+
 ## Grouping
 
 The app's device grouping is **cloud-side only**: a `GroupControl` record pushed

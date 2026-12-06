@@ -354,6 +354,38 @@ async def test_turn_on_with_a_colour_reaches_every_member(
         assert kwargs["blue"] == 0
 
 
+async def test_group_bare_turn_on_resumes_each_member_last_status(
+    hass: HomeAssistant, group, clients
+) -> None:
+    """Turning the group on must not paint a colour the strips never showed.
+
+    The group's ``_fully_on`` is "every member is on", so a partly-lit roof
+    falls into the same resume branch as a single controller. It must send only
+    the power byte there, exactly as the app's switch does; the placeholder
+    white Home Assistant keeps for its colour controls is not a colour to send.
+    """
+    await hass.services.async_call(
+        "light", "turn_off", {ATTR_ENTITY_ID: _group_light(hass, group)}, blocking=True
+    )
+    await hass.async_block_till_done()
+    for client in clients:
+        client.set_levels.reset_mock()
+        client.set_warm_white.reset_mock()
+        client.set_effect.reset_mock()
+        client.set_power.reset_mock()
+
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: _group_light(hass, group)}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    for client in clients:
+        client.set_power.assert_called_once_with(True)
+        client.set_levels.assert_not_called()
+        client.set_warm_white.assert_not_called()
+        client.set_effect.assert_not_called()
+
+
 async def test_effect_reaches_every_member(
     hass: HomeAssistant, group, clients
 ) -> None:

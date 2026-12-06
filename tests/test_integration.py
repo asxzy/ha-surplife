@@ -252,6 +252,120 @@ async def test_bare_turn_on_keeps_the_colour_controls(
     assert state.attributes["rgb_color"] == (255, 0, 0)
 
 
+async def test_bare_turn_on_resumes_the_device_last_status(
+    hass: HomeAssistant, entry, fake_client
+) -> None:
+    """A timer turn-on must not paint anything, exactly like the app's switch.
+
+    The app's power button sends only ``71 23 0f`` and the controller brings
+    back whatever it was last showing. Re-sending our remembered state instead
+    is what repainted the strip white on every timer turn-on: on a cold start
+    the only "remembered" colour is the neutral placeholder Home Assistant
+    needs so its colour controls do not disappear.
+    """
+    fake_client.get_state = Mock(side_effect=lambda: _state(power=False))
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    fake_client.set_levels.reset_mock()
+    fake_client.set_effect.reset_mock()
+    fake_client.set_warm_white.reset_mock()
+    fake_client.set_power.reset_mock()
+
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT}, blocking=True
+    )
+
+    fake_client.set_power.assert_called_once_with(True)
+    fake_client.set_levels.assert_not_called()
+    fake_client.set_effect.assert_not_called()
+    fake_client.set_warm_white.assert_not_called()
+
+
+async def test_bare_turn_on_after_a_colour_resumes_it_on_the_device(
+    hass: HomeAssistant, entry, fake_client
+) -> None:
+    """A colour commanded earlier is left to the controller to resume.
+
+    The device keeps its last status across a power-off, so the right command
+    is the power byte; re-sending the colour would only add a flash and, after
+    a restart, would repaint the placeholder white.
+    """
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_RGB_COLOR: (255, 0, 0)},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "light", "turn_off", {ATTR_ENTITY_ID: LIGHT}, blocking=True
+    )
+    fake_client.set_levels.reset_mock()
+    fake_client.set_effect.reset_mock()
+    fake_client.set_power.reset_mock()
+
+    await hass.services.async_call(
+        "light", "turn_on", {ATTR_ENTITY_ID: LIGHT}, blocking=True
+    )
+
+    fake_client.set_power.assert_called_once_with(True)
+    fake_client.set_levels.assert_not_called()
+    fake_client.set_effect.assert_not_called()
+
+
+async def test_bare_turn_on_with_brightness_does_not_paint_a_cold_strip(
+    hass: HomeAssistant, entry, fake_client
+) -> None:
+    """Brightness on a never-driven strip powers on without inventing white."""
+    fake_client.get_state = Mock(side_effect=lambda: _state(power=False))
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    fake_client.set_levels.reset_mock()
+    fake_client.set_effect.reset_mock()
+    fake_client.set_warm_white.reset_mock()
+    fake_client.set_power.reset_mock()
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 100},
+        blocking=True,
+    )
+
+    fake_client.set_power.assert_called_once_with(True)
+    fake_client.set_levels.assert_not_called()
+    fake_client.set_warm_white.assert_not_called()
+
+
+async def test_bare_turn_on_with_brightness_dims_a_known_colour(
+    hass: HomeAssistant, entry, fake_client
+) -> None:
+    """An explicit brightness is honoured once a real colour is known."""
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_RGB_COLOR: (255, 0, 0)},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "light", "turn_off", {ATTR_ENTITY_ID: LIGHT}, blocking=True
+    )
+    fake_client.set_levels.reset_mock()
+    fake_client.set_effect.reset_mock()
+    fake_client.set_power.reset_mock()
+
+    await hass.services.async_call(
+        "light",
+        "turn_on",
+        {ATTR_ENTITY_ID: LIGHT, ATTR_BRIGHTNESS: 100},
+        blocking=True,
+    )
+
+    # The colour is re-issued at the new level, so no white flash occurs.
+    assert fake_client.set_levels.called
+    kwargs = fake_client.set_levels.call_args.kwargs
+    assert kwargs["red"] == 100
+    assert kwargs["white"] == 0
+    fake_client.set_power.assert_called_once_with(True)
+
+
 async def test_white_mode_clears_the_colour(
     hass: HomeAssistant, entry
 ) -> None:

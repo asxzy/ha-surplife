@@ -281,6 +281,7 @@ class SurplifeLight(CoordinatorEntity[LightCoordinator], LightEntity):
         rgb = kwargs.get(ATTR_RGB_COLOR)
         rgbw = kwargs.get(ATTR_RGBW_COLOR)
         was_on = self._fully_on
+        painted = False
 
         # The controller drives white and colour through separate channels, so
         # ``white`` selects the warm-white channel rather than an RGB value.
@@ -288,6 +289,7 @@ class SurplifeLight(CoordinatorEntity[LightCoordinator], LightEntity):
         # branch and be sent as grey RGB.
         if (white := kwargs.get(ATTR_WHITE)) is not None:
             await self.coordinator.async_set_white(white)
+            painted = True
         elif rgbw is not None:
             red, green, blue, white_level = rgbw
             # While a pattern is showing, a colour on the card means "recolour
@@ -298,30 +300,41 @@ class SurplifeLight(CoordinatorEntity[LightCoordinator], LightEntity):
                 await self.coordinator.async_set_rgbw(
                     (red, green, blue), white_level, brightness
                 )
+            painted = True
         elif rgb is not None:
             if not await self.coordinator.async_recolour_active_effect(
                 [(rgb[0], rgb[1], rgb[2], 0)], index=0
             ):
                 await self.coordinator.async_set_rgb(tuple(rgb), brightness)
+            painted = True
         elif brightness != runtime.brightness and was_on:
             await self.coordinator.async_set_brightness(brightness)
-        elif not was_on:
-            # Re-apply what was showing so turning on is deterministic rather
-            # than restoring whatever the strip last showed. A strip that was
-            # mid-pattern comes back in that pattern; otherwise the mode decides
-            # the channel: last used for white comes back white, last used for
-            # colour comes back in colour, never driven comes back neutral white.
-            if runtime.effect_name:
-                await self.coordinator.async_set_effect(runtime.effect_name)
-            elif runtime.color_mode == "white":
-                await self.coordinator.async_set_white(runtime.white_level)
-            elif (mix := runtime.rgbw_mix) is not None:
-                red, green, blue, white_level = mix
-                await self.coordinator.async_set_rgbw(
-                    (red, green, blue), white_level, brightness
-                )
 
+        # A bare turn-on is just the power command, exactly like the app's
+        # switch: the controller remembers the colour and effect it was last
+        # showing and resumes them by itself. Re-sending our remembered state
+        # here is what made a timer turn-on paint the strip white -- on a cold
+        # start the only thing we have "remembered" is the neutral placeholder
+        # Home Assistant needs for its colour controls, not a real colour.
         if not was_on:
+            # An explicit brightness is a real request, unlike the remembered
+            # placeholder. It is applied before the power byte so the strip does
+            # not flash at the old level, and only once a flat colour or white
+            # level has actually been commanded: on a cold start there is
+            # nothing to dim and re-issuing the placeholder would light the
+            # strip white -- the very behaviour this path avoids.
+            #
+            # A running effect carries its own brightness in the ``E1 21``
+            # payload, so it is left to resume as-is rather than being replaced
+            # by a flat colour here.
+            if (
+                not painted
+                and runtime.effect_name is None
+                and ATTR_BRIGHTNESS in kwargs
+                and brightness != runtime.brightness
+                and runtime.has_commanded_colour
+            ):
+                await self.coordinator.async_set_brightness(brightness)
             await self.coordinator.async_set_power(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
